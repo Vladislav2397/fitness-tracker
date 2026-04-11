@@ -23,10 +23,10 @@ export function progressInCurrentPhase(ms: number): number {
 export function phaseLabelRu(phase: RepPhase): string {
   switch (phase) {
     case 'eccentric':
-      return 'Опускание'
+      return 'Старт'
     case 'pause':
       return 'Пауза'
     case 'concentric':
-      return 'Подъём'
+      return 'Финиш'
   }
 }
