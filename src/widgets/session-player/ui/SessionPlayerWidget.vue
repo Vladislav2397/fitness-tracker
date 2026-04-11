@@ -3,7 +3,7 @@ import { computed, toRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Workout } from '@/entities/workout'
 import { useWorkoutSession } from '@/shared/lib/use-workout-session'
-import { REP_DURATION_MS } from '@/shared/lib/workout-session-phase'
+import { PRE_EXERCISE_WAIT_MS, REP_DURATION_MS } from '@/shared/lib/workout-session-phase'
 import AppButton from '@/shared/ui/AppButton.vue'
 
 const props = defineProps<{
@@ -24,6 +24,8 @@ const {
     currentRep,
     elapsedInRepMs,
     phaseLabel,
+    inCountdown,
+    countdownElapsedMs,
     start,
     pause,
     resume,
@@ -39,9 +41,17 @@ const repProgress = computed(() => {
     return t / REP_DURATION_MS
 })
 
+const countdownProgress = computed(() => {
+    const t = Math.min(Math.max(countdownElapsedMs.value, 0), PRE_EXERCISE_WAIT_MS)
+    return t / PRE_EXERCISE_WAIT_MS
+})
+
 const ringDashoffset = computed(() => {
     if (betweenSets.value || (!isRunning.value && !finished.value)) {
         return circumference
+    }
+    if (inCountdown.value) {
+        return circumference * (1 - countdownProgress.value)
     }
     return circumference * (1 - repProgress.value)
 })
@@ -51,11 +61,16 @@ const statusLine = computed(() => {
     if (betweenSets.value) return 'Отдых между подходами'
     if (!isRunning.value) return 'Нажмите «Начать»'
     if (isPaused.value) return 'Пауза'
+    if (inCountdown.value) return 'Подготовка к упражнению'
     return 'Идёт повтор'
 })
 
 const repSecondsLeft = computed(() =>
     Math.max(0, Math.ceil((REP_DURATION_MS - elapsedInRepMs.value) / 1000)),
+)
+
+const countdownSecondsLeft = computed(() =>
+    Math.max(0, Math.ceil((PRE_EXERCISE_WAIT_MS - countdownElapsedMs.value) / 1000)),
 )
 
 async function onStart(): Promise<void> {
@@ -109,6 +124,10 @@ function goHome(): void {
                 <template v-else-if="!isRunning">
                     <span class="phase">Готовы?</span>
                 </template>
+                <template v-else-if="inCountdown">
+                    <span class="phase">До старта</span>
+                    <span class="sub">{{ countdownSecondsLeft }} с</span>
+                </template>
                 <template v-else>
                     <span class="phase">{{ phaseLabel }}</span>
                     <span class="sub">{{ repSecondsLeft }} с</span>
@@ -134,7 +153,10 @@ function goHome(): void {
             </template>
         </div>
 
-        <p class="hint">Темп: 2 с старт · 1 с пауза · 2 с финиш</p>
+        <p class="hint">
+            Перед первым повтором — пауза {{ PRE_EXERCISE_WAIT_MS / 1000 }} с. Темп: 2 с старт · 1 с пауза ·
+            2 с финиш
+        </p>
     </div>
 </template>
 

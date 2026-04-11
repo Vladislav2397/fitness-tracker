@@ -10,6 +10,7 @@ import {
 import {
     phaseAtRepOffsetMs,
     phaseLabelRu,
+    PRE_EXERCISE_WAIT_MS,
     progressInCurrentPhase,
     REP_DURATION_MS,
     type RepPhase,
@@ -31,6 +32,11 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
     const elapsedInRepMs = ref(0)
     const phase = ref<RepPhase>('eccentric')
     const phaseProgress = ref(0)
+
+    const inCountdown = ref(false)
+    const countdownStartPerformanceNow = ref(0)
+    const totalPausedDuringCountdownMs = ref(0)
+    const countdownElapsedMs = ref(0)
 
     let rafId = 0
     let lastMetronomeSecond = -1
@@ -59,6 +65,10 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         phase.value = 'eccentric'
         phaseProgress.value = 0
         lastMetronomeSecond = -1
+        inCountdown.value = false
+        countdownStartPerformanceNow.value = 0
+        totalPausedDuringCountdownMs.value = 0
+        countdownElapsedMs.value = 0
     }
 
     function effectiveRepElapsedMs(now: number): number {
@@ -67,6 +77,35 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
             extraPause = now - pauseBeganAt.value
         }
         return now - repStartPerformanceNow.value - totalPausedDuringRepMs.value - extraPause
+    }
+
+    function effectiveCountdownElapsedMs(now: number): number {
+        let extraPause = 0
+        if (isPaused.value && pauseBeganAt.value !== null) {
+            extraPause = now - pauseBeganAt.value
+        }
+        return (
+            now -
+            countdownStartPerformanceNow.value -
+            totalPausedDuringCountdownMs.value -
+            extraPause
+        )
+    }
+
+    function finishCountdownAndBeginRep(): void {
+        inCountdown.value = false
+        repStartPerformanceNow.value = performance.now()
+        totalPausedDuringRepMs.value = 0
+        pauseBeganAt.value = null
+        elapsedInRepMs.value = 0
+        phase.value = 'eccentric'
+        phaseProgress.value = 0
+        lastMetronomeSecond = -1
+        countdownElapsedMs.value = 0
+        if (soundEnabled.value && audioCtx.value) {
+            playMetronomeTick(audioCtx.value)
+            lastMetronomeSecond = 0
+        }
     }
 
     function playMetronomeIfNeeded(elapsed: number): void {
@@ -121,6 +160,21 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         }
 
         const now = performance.now()
+
+        if (inCountdown.value) {
+            const cdElapsed = effectiveCountdownElapsedMs(now)
+            if (cdElapsed >= PRE_EXERCISE_WAIT_MS) {
+                finishCountdownAndBeginRep()
+            } else {
+                countdownElapsedMs.value = Math.min(
+                    Math.max(cdElapsed, 0),
+                    PRE_EXERCISE_WAIT_MS - 1,
+                )
+            }
+            rafId = requestAnimationFrame(tick)
+            return
+        }
+
         const elapsed = effectiveRepElapsedMs(now)
 
         if (elapsed >= REP_DURATION_MS) {
@@ -159,14 +213,14 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         resetSession()
         isRunning.value = true
         betweenSets.value = false
-        repStartPerformanceNow.value = performance.now()
+        inCountdown.value = true
+        countdownStartPerformanceNow.value = performance.now()
+        totalPausedDuringCountdownMs.value = 0
+        countdownElapsedMs.value = 0
+        repStartPerformanceNow.value = 0
         totalPausedDuringRepMs.value = 0
         pauseBeganAt.value = null
         lastMetronomeSecond = -1
-        if (soundEnabled.value && audioCtx.value) {
-            playMetronomeTick(audioCtx.value)
-            lastMetronomeSecond = 0
-        }
         startRaf()
     }
 
@@ -179,7 +233,12 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
     function resume(): void {
         if (!isRunning.value || !isPaused.value) return
         if (pauseBeganAt.value !== null) {
-            totalPausedDuringRepMs.value += performance.now() - pauseBeganAt.value
+            const delta = performance.now() - pauseBeganAt.value
+            if (inCountdown.value) {
+                totalPausedDuringCountdownMs.value += delta
+            } else {
+                totalPausedDuringRepMs.value += delta
+            }
             pauseBeganAt.value = null
         }
         isPaused.value = false
@@ -232,6 +291,8 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         phase,
         phaseLabel,
         phaseProgress,
+        inCountdown,
+        countdownElapsedMs,
         start,
         pause,
         resume,
