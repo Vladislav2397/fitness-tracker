@@ -5,9 +5,6 @@ const PAUSE_MS = 1000
 
 export const REP_DURATION_MS = ECCENTRIC_MS + PAUSE_MS + 2000
 
-/** Пауза перед первым повтором после «Начать» */
-export const PRE_EXERCISE_WAIT_MS = 5000
-
 export function phaseAtRepOffsetMs(ms: number): RepPhase {
   const t = Math.max(0, ms)
   if (t < ECCENTRIC_MS) return 'eccentric'

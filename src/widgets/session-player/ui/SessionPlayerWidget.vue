@@ -3,7 +3,7 @@ import { computed, toRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Workout } from '@/entities/workout'
 import { useWorkoutSession } from '@/shared/lib/use-workout-session'
-import { PRE_EXERCISE_WAIT_MS, REP_DURATION_MS } from '@/shared/lib/workout-session-phase'
+import { REP_DURATION_MS } from '@/shared/lib/workout-session-phase'
 import AppButton from '@/shared/ui/AppButton.vue'
 
 const props = defineProps<{
@@ -18,19 +18,19 @@ const router = useRouter()
 const {
     isRunning,
     isPaused,
-    betweenSets,
     finished,
     currentSet,
     currentRep,
     elapsedInRepMs,
     phaseLabel,
     inCountdown,
+    countdownMode,
+    countdownDurationMs,
     countdownElapsedMs,
     start,
     pause,
     resume,
     stop,
-    nextSet,
 } = useWorkoutSession(workoutRef, soundEnabled)
 
 const circumference = 2 * Math.PI * 42
@@ -42,12 +42,14 @@ const repProgress = computed(() => {
 })
 
 const countdownProgress = computed(() => {
-    const t = Math.min(Math.max(countdownElapsedMs.value, 0), PRE_EXERCISE_WAIT_MS)
-    return t / PRE_EXERCISE_WAIT_MS
+    const duration = countdownDurationMs.value
+    if (duration <= 0) return 1
+    const t = Math.min(Math.max(countdownElapsedMs.value, 0), duration)
+    return t / duration
 })
 
 const ringDashoffset = computed(() => {
-    if (betweenSets.value || (!isRunning.value && !finished.value)) {
+    if (!isRunning.value && !finished.value) {
         return circumference
     }
     if (inCountdown.value) {
@@ -58,10 +60,10 @@ const ringDashoffset = computed(() => {
 
 const statusLine = computed(() => {
     if (finished.value) return 'Тренировка завершена'
-    if (betweenSets.value) return 'Отдых между подходами'
     if (!isRunning.value) return 'Нажмите «Начать»'
     if (isPaused.value) return 'Пауза'
-    if (inCountdown.value) return 'Подготовка к упражнению'
+    if (inCountdown.value && countdownMode.value === 'rest') return 'Отдых между подходами'
+    if (inCountdown.value) return 'Подготовка к подходу'
     return 'Идёт повтор'
 })
 
@@ -70,7 +72,7 @@ const repSecondsLeft = computed(() =>
 )
 
 const countdownSecondsLeft = computed(() =>
-    Math.max(0, Math.ceil((PRE_EXERCISE_WAIT_MS - countdownElapsedMs.value) / 1000)),
+    Math.max(0, Math.ceil((countdownDurationMs.value - countdownElapsedMs.value) / 1000)),
 )
 
 async function onStart(): Promise<void> {
@@ -118,14 +120,11 @@ function goHome(): void {
                 />
             </svg>
             <div class="ring-label">
-                <template v-if="betweenSets">
-                    <span class="phase">Перерыв</span>
-                </template>
-                <template v-else-if="!isRunning">
+                <template v-if="!isRunning">
                     <span class="phase">Готовы?</span>
                 </template>
                 <template v-else-if="inCountdown">
-                    <span class="phase">До старта</span>
+                    <span class="phase">{{ countdownMode === 'rest' ? 'Перерыв' : 'До старта' }}</span>
                     <span class="sub">{{ countdownSecondsLeft }} с</span>
                 </template>
                 <template v-else>
@@ -136,11 +135,7 @@ function goHome(): void {
         </div>
 
         <div class="controls">
-            <template v-if="betweenSets">
-                <AppButton variant="primary" @click="nextSet">Следующий подход</AppButton>
-                <AppButton variant="ghost" @click="stop">Стоп</AppButton>
-            </template>
-            <template v-else-if="!isRunning && !finished">
+            <template v-if="!isRunning && !finished">
                 <AppButton variant="primary" @click="onStart">Начать</AppButton>
             </template>
             <template v-else-if="isRunning && !finished">
@@ -154,8 +149,8 @@ function goHome(): void {
         </div>
 
         <p class="hint">
-            Перед первым повтором — пауза {{ PRE_EXERCISE_WAIT_MS / 1000 }} с. Темп: 2 с старт · 1 с пауза ·
-            2 с финиш
+            Подготовка перед подходом: {{ workout.prepDurationBeforeSet }} с. Перерыв между подходами:
+            {{ workout.restDurationBetweenSets }} с. Темп: 2 с старт · 1 с пауза · 2 с финиш.
         </p>
     </div>
 </template>

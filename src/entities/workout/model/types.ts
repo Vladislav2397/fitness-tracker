@@ -5,5 +5,7 @@ export interface Workout {
   name: string
   sets: number
   reps: number
+  restDurationBetweenSets: number
+  prepDurationBeforeSet: number
   createdAt: number
 }

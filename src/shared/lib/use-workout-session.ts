@@ -10,11 +10,12 @@ import {
 import {
     phaseAtRepOffsetMs,
     phaseLabelRu,
-    PRE_EXERCISE_WAIT_MS,
     progressInCurrentPhase,
     REP_DURATION_MS,
     type RepPhase,
 } from '@/shared/lib/workout-session-phase'
+
+type CountdownMode = 'prep' | 'rest'
 
 export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnabled: Ref<boolean>) {
     const isRunning = ref(false)
@@ -34,6 +35,7 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
     const phaseProgress = ref(0)
 
     const inCountdown = ref(false)
+    const countdownMode = ref<CountdownMode>('prep')
     const countdownStartPerformanceNow = ref(0)
     const totalPausedDuringCountdownMs = ref(0)
     const countdownElapsedMs = ref(0)
@@ -43,6 +45,14 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
     const audioCtx = shallowRef<AudioContext | null>(null)
 
     const phaseLabel = computed(() => phaseLabelRu(phase.value))
+    const countdownDurationMs = computed(() => {
+        const w = workout.value
+        if (!w) return 0
+        if (countdownMode.value === 'rest') {
+            return Math.max(0, Math.floor(w.restDurationBetweenSets)) * 1000
+        }
+        return Math.max(1, Math.floor(w.prepDurationBeforeSet)) * 1000
+    })
 
     function stopRaf(): void {
         if (rafId) {
@@ -66,6 +76,7 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         phaseProgress.value = 0
         lastMetronomeSecond = -1
         inCountdown.value = false
+        countdownMode.value = 'prep'
         countdownStartPerformanceNow.value = 0
         totalPausedDuringCountdownMs.value = 0
         countdownElapsedMs.value = 0
@@ -92,8 +103,25 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         )
     }
 
+    function startCountdown(mode: CountdownMode): void {
+        inCountdown.value = true
+        countdownMode.value = mode
+        countdownStartPerformanceNow.value = performance.now()
+        totalPausedDuringCountdownMs.value = 0
+        countdownElapsedMs.value = 0
+        repStartPerformanceNow.value = 0
+        totalPausedDuringRepMs.value = 0
+        pauseBeganAt.value = null
+        elapsedInRepMs.value = 0
+        phase.value = 'eccentric'
+        phaseProgress.value = 0
+        lastMetronomeSecond = -1
+    }
+
     function finishCountdownAndBeginRep(): void {
         inCountdown.value = false
+        countdownMode.value = 'prep'
+        betweenSets.value = false
         repStartPerformanceNow.value = performance.now()
         totalPausedDuringRepMs.value = 0
         pauseBeganAt.value = null
@@ -140,6 +168,7 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
 
         if (currentSet.value < w.sets) {
             betweenSets.value = true
+            startCountdown('rest')
             return
         }
 
@@ -154,7 +183,7 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
             return
         }
 
-        if (betweenSets.value || isPaused.value) {
+        if (isPaused.value) {
             rafId = requestAnimationFrame(tick)
             return
         }
@@ -163,12 +192,23 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
 
         if (inCountdown.value) {
             const cdElapsed = effectiveCountdownElapsedMs(now)
-            if (cdElapsed >= PRE_EXERCISE_WAIT_MS) {
-                finishCountdownAndBeginRep()
+            const durationMs = countdownDurationMs.value
+            if (cdElapsed >= durationMs) {
+                if (countdownMode.value === 'rest') {
+                    betweenSets.value = false
+                    currentSet.value += 1
+                    currentRep.value = 1
+                    startCountdown('prep')
+                    // После отдыха ждём явного действия пользователя.
+                    pauseBeganAt.value = performance.now()
+                    isPaused.value = true
+                } else {
+                    finishCountdownAndBeginRep()
+                }
             } else {
                 countdownElapsedMs.value = Math.min(
                     Math.max(cdElapsed, 0),
-                    PRE_EXERCISE_WAIT_MS - 1,
+                    Math.max(0, durationMs - 1),
                 )
             }
             rafId = requestAnimationFrame(tick)
@@ -213,19 +253,12 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         resetSession()
         isRunning.value = true
         betweenSets.value = false
-        inCountdown.value = true
-        countdownStartPerformanceNow.value = performance.now()
-        totalPausedDuringCountdownMs.value = 0
-        countdownElapsedMs.value = 0
-        repStartPerformanceNow.value = 0
-        totalPausedDuringRepMs.value = 0
-        pauseBeganAt.value = null
-        lastMetronomeSecond = -1
+        startCountdown('prep')
         startRaf()
     }
 
     function pause(): void {
-        if (!isRunning.value || isPaused.value || betweenSets.value || finished.value) return
+        if (!isRunning.value || isPaused.value || finished.value) return
         pauseBeganAt.value = performance.now()
         isPaused.value = true
     }
@@ -249,24 +282,7 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
     }
 
     function nextSet(): void {
-        const w = workout.value
-        if (!w || !betweenSets.value || finished.value) return
-        betweenSets.value = false
-        currentSet.value += 1
-        currentRep.value = 1
-        repStartPerformanceNow.value = performance.now()
-        totalPausedDuringRepMs.value = 0
-        pauseBeganAt.value = null
-        lastMetronomeSecond = -1
-        if (soundEnabled.value && audioCtx.value) {
-            playMetronomeTick(audioCtx.value)
-            lastMetronomeSecond = 0
-        }
-        if (!rafId) startRaf()
-        else {
-            stopRaf()
-            startRaf()
-        }
+        // Переход между подходами теперь выполняется автоматически по окончанию таймера отдыха.
     }
 
     watch(
@@ -292,6 +308,8 @@ export function useWorkoutSession(workout: Ref<Workout | undefined>, soundEnable
         phaseLabel,
         phaseProgress,
         inCountdown,
+        countdownMode,
+        countdownDurationMs,
         countdownElapsedMs,
         start,
         pause,
